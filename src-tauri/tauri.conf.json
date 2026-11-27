@@ -1,6 +1,6 @@
 {
   "$schema": "https://tauri.app",
-  "productName": "追番养肥看板Pro",
+  "productName": "追番养肥看板 Pro",
   "version": "1.0.0",
   "identifier": "com.animeshelf.pro",
   "build": {
@@ -8,13 +8,28 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [],
+    "windows": [
+      {
+        "title": "追番养肥看板 Pro",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1000,
+        "minHeight": 680,
+        "center": true
+      }
+    ],
     "security": {
       "csp": null
     }
   },
   "bundle": {
-    "active": true,
-    "targets": "nsis"
+    "active": false,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
   }
 }
