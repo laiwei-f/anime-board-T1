@@ -6541,5 +6541,306 @@
       setInterval(() => { if (document.visibilityState !== "hidden") updateProgressClocks(); }, 15000);
     })();
   </script>
+<!-- ==================== 桌面端悬浮按钮与五次确认清空模块 ==================== -->
+<style>
+  .desk-fab-left, .desk-fab-right {
+    position: fixed;
+    bottom: 18px;
+    z-index: 160;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .desk-fab-left { left: 18px; }
+  .desk-fab-right { right: 18px; }
+  .desk-fab-btn {
+    padding: 8px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid #d1d5db;
+    background: rgba(255, 255, 255, 0.96);
+    color: #1f2937;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+    backdrop-filter: blur(6px);
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .desk-fab-btn:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
+    border-color: #4f46e5;
+    color: #4f46e5;
+  }
+  .desk-fab-danger {
+    border-color: #fecaca;
+    background: rgba(254, 242, 242, 0.96);
+    color: #b91c1c;
+  }
+  .desk-fab-danger:hover {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+  }
+  .wipe-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 16px;
+  }
+  .wipe-backdrop.hidden { display: none !important; }
+  .wipe-modal {
+    background: #ffffff;
+    border-radius: 14px;
+    width: 100%;
+    max-width: 440px;
+    padding: 22px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+    border: 2px solid #fca5a5;
+  }
+  .wipe-step-dots {
+    display: flex;
+    gap: 6px;
+    margin: 12px 0;
+  }
+  .wipe-dot {
+    flex: 1;
+    height: 6px;
+    border-radius: 999px;
+    background: #fee2e2;
+    transition: background 0.2s;
+  }
+  .wipe-dot.active { background: #dc2626; }
+  .wipe-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 18px;
+  }
+</style>
+
+<!-- 左下角：一键清空所有数据 -->
+<div class="desk-fab-left">
+  <button type="button" class="desk-fab-btn desk-fab-danger" id="btnDeskWipeAll">🗑️ 一键清空所有数据</button>
+</div>
+
+<!-- 右下角：打开存储目录 & 更改存储目录 -->
+<div class="desk-fab-right">
+  <button type="button" class="desk-fab-btn" id="btnDeskOpenDir" title="打开当前数据存储文件夹">📂 打开存储目录</button>
+  <button type="button" class="desk-fab-btn" id="btnDeskChangeDir" title="更改数据保存位置">📁 更改存储目录</button>
+</div>
+
+<!-- 连续五次确认模态框 -->
+<div class="wipe-backdrop hidden" id="wipeConfirmModal">
+  <div class="wipe-modal">
+    <h3 style="color:#b91c1c;font-size:17px;margin-bottom:6px;" id="wipeModalTitle">⚠️ 危险操作：清空所有数据（第 1 / 5 次确认）</h3>
+    <div class="wipe-step-dots" id="wipeStepDots">
+      <div class="wipe-dot active"></div>
+      <div class="wipe-dot"></div>
+      <div class="wipe-dot"></div>
+      <div class="wipe-dot"></div>
+      <div class="wipe-dot"></div>
+    </div>
+    <p style="font-size:13px;color:#374151;line-height:1.65;" id="wipeModalDesc"></p>
+    <div class="wipe-actions">
+      <button type="button" class="btn btn-secondary" id="btnWipeCancel">取消操作</button>
+      <button type="button" class="btn" style="background:#dc2626;color:#fff;" id="btnWipeNext">确认继续 (1/5)</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const STORAGE_KEY = "anime_tracker_data_v9";
+  const hasTauri = Boolean(window.__TAURI__ && window.__TAURI__.core);
+  const invoke = hasTauri ? window.__TAURI__.core.invoke : null;
+
+  // 1. 监听数据保存，实时同步写入自定义硬盘目录的 animeshelf_data.json
+  const origSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    origSetItem.call(this, key, value);
+    if (key === STORAGE_KEY && invoke) {
+      invoke("cmd_save_data", { json: String(value) }).catch(console.error);
+    }
+  };
+
+  // 2. 启动时读取硬盘存储目录并同步最新数据
+  async function initDesktopStorage() {
+    if (!invoke) return;
+    try {
+      const dir = await invoke("cmd_get_storage_dir");
+      document.getElementById("btnDeskOpenDir").title = "当前存储目录：" + dir;
+      document.getElementById("btnDeskChangeDir").title = "当前存储目录：" + dir + "（点击更改）";
+
+      const diskJson = await invoke("cmd_load_data");
+      if (diskJson && diskJson.trim().startsWith("{")) {
+        const localJson = localStorage.getItem(STORAGE_KEY);
+        if (localJson !== diskJson) {
+          origSetItem.call(localStorage, STORAGE_KEY, diskJson);
+          if (window.indexedDB) {
+            const req = indexedDB.open("anime_tracker_db", 1);
+            req.onsuccess = () => {
+              try {
+                const tx = req.result.transaction("kv", "readwrite");
+                tx.objectStore("kv").put(diskJson, STORAGE_KEY);
+                tx.oncomplete = () => location.reload();
+              } catch (e) { location.reload(); }
+            };
+            req.onerror = () => location.reload();
+          } else {
+            location.reload();
+          }
+        }
+      } else {
+        const initialJson = localStorage.getItem(STORAGE_KEY);
+        if (initialJson) {
+          await invoke("cmd_save_data", { json: initialJson });
+        }
+      }
+    } catch (e) {
+      console.error("初始化桌面存储目录异常:", e);
+    }
+  }
+  initDesktopStorage();
+
+  // 3. 右下角按钮：打开存储目录
+  document.getElementById("btnDeskOpenDir").addEventListener("click", async () => {
+    if (!invoke) {
+      alert("当前处于浏览器预览环境，编译为 EXE 后点击即可在资源管理器中打开存储文件夹。");
+      return;
+    }
+    try {
+      await invoke("cmd_open_storage_dir");
+    } catch (e) {
+      alert("打开存储目录失败：" + e);
+    }
+  });
+
+  // 4. 右下角按钮：更改存储目录（自动迁移旧数据）
+  document.getElementById("btnDeskChangeDir").addEventListener("click", async () => {
+    if (!invoke || !window.__TAURI__.dialog) {
+      alert("当前处于浏览器预览环境，编译为 EXE 后点击即可选择新的存储文件夹。");
+      return;
+    }
+    try {
+      const curDir = await invoke("cmd_get_storage_dir");
+      const picked = await window.__TAURI__.dialog.open({
+        directory: true,
+        multiple: false,
+        defaultPath: curDir,
+        title: "选择新的数据存储目录（原有数据会自动迁移过去）"
+      });
+      if (!picked) return;
+      const newDir = await invoke("cmd_change_storage_dir", { newDir: picked });
+      const latestData = localStorage.getItem(STORAGE_KEY);
+      if (latestData) {
+        await invoke("cmd_save_data", { json: latestData });
+      }
+      document.getElementById("btnDeskOpenDir").title = "当前存储目录：" + newDir;
+      document.getElementById("btnDeskChangeDir").title = "当前存储目录：" + newDir + "（点击更改）";
+      alert("存储目录已成功更改，并已自动迁移所有追番与原作数据至：\n" + newDir);
+    } catch (e) {
+      alert("更改存储目录失败：" + e);
+    }
+  });
+
+  // 5. 左下角按钮：连续五次确认清空所有数据
+  const wipeModal = document.getElementById("wipeConfirmModal");
+  const wipeTitle = document.getElementById("wipeModalTitle");
+  const wipeDesc = document.getElementById("wipeModalDesc");
+  const btnWipeNext = document.getElementById("btnWipeNext");
+  const wipeDots = document.querySelectorAll("#wipeStepDots .wipe-dot");
+
+  const wipeSteps = [
+    {
+      desc: "你点击了【一键清空所有数据】。此操作将永久删除全部番剧、外传追番记录以及系列原作书架！确定要继续吗？",
+      btn: "第 1 次确认：我知道清空风险 (1/5)"
+    },
+    {
+      desc: "第二次确认：你是否已经通过右上角「导出备份」保存了 JSON 文件？清空后无法通过「撤销」按钮恢复！",
+      btn: "第 2 次确认：已备份或无需备份 (2/5)"
+    },
+    {
+      desc: "第三次确认：不仅网页列表会被清空，硬盘存储目录中的 animeshelf_data.json 也会被彻底清空！",
+      btn: "第 3 次确认：同步清空硬盘数据文件 (3/5)"
+    },
+    {
+      desc: "第四次确认：本地浏览器缓存（localStorage 与 IndexedDB）也将全部清除，重启软件不会恢复任何旧记录！",
+      btn: "第 4 次确认：彻底抹除本地缓存 (4/5)"
+    },
+    {
+      desc: "⚠️ 最终确认（第 5 / 5 次）：点击下方红色按钮后，所有数据将立即永久清零，看板将变为空白状态！",
+      btn: "🔥 最终确认：立即清空全部数据 (5/5)"
+    }
+  ];
+
+  let stepIdx = 0;
+
+  function updateWipeUI() {
+    const s = wipeSteps[stepIdx];
+    wipeTitle.textContent = `⚠️ 危险操作：清空所有数据（第 ${stepIdx + 1} / 5 次确认）`;
+    wipeDesc.textContent = s.desc;
+    btnWipeNext.textContent = s.btn;
+    wipeDots.forEach((d, i) => d.classList.toggle("active", i <= stepIdx));
+  }
+
+  document.getElementById("btnDeskWipeAll").addEventListener("click", () => {
+    stepIdx = 0;
+    updateWipeUI();
+    wipeModal.classList.remove("hidden");
+  });
+
+  document.getElementById("btnWipeCancel").addEventListener("click", () => {
+    wipeModal.classList.add("hidden");
+  });
+
+  btnWipeNext.addEventListener("click", async () => {
+    if (stepIdx < 4) {
+      stepIdx += 1;
+      updateWipeUI();
+      return;
+    }
+
+    try {
+      const emptyPayload = JSON.stringify({
+        animeList: [],
+        seriesSources: [],
+        savedAt: Date.now() + 60000
+      });
+
+      // 清空 localStorage 并写入空数据标记，防止重载时自动填充默认示例
+      localStorage.clear();
+      origSetItem.call(localStorage, STORAGE_KEY, emptyPayload);
+
+      // 彻底删除 IndexedDB 备份库
+      if (window.indexedDB) {
+        await new Promise((resolve) => {
+          const req = indexedDB.deleteDatabase("anime_tracker_db");
+          req.onsuccess = resolve;
+          req.onerror = resolve;
+          req.onblocked = resolve;
+        });
+      }
+
+      // 同步清空硬盘数据文件
+      if (invoke) {
+        await invoke("cmd_wipe_all_disk_data");
+      }
+
+      wipeModal.classList.add("hidden");
+      location.reload();
+    } catch (err) {
+      alert("清空数据时发生异常：" + err);
+    }
+  });
+})();
+</script>
 
 </body></html>
