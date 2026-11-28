@@ -6842,5 +6842,21 @@
   });
 })();
 </script>
-
+<script>
+document.addEventListener("click", function (e) {
+  const anchor = e.target.closest("a[href]");
+  if (!anchor) return;
+  const href = anchor.getAttribute("href") || "";
+  if (/^https?:\/\//i.test(href)) {
+    e.preventDefault();
+    if (window.__TAURI__ && window.__TAURI__.core) {
+      window.__TAURI__.core.invoke("open_external_url", { url: href }).catch(() => {
+        window.open(href, "_blank", "noopener,noreferrer");
+      });
+    } else {
+      window.open(href, "_blank", "noopener,noreferrer");
+    }
+  }
+}, true);
+</script>
 </body></html>
