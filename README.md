@@ -4,11 +4,7 @@
 
 **专为“养肥党”与“系列考据党”打造的本地化全功能追番、原作书架与排期追踪桌面应用**
 
-<!-- 动态状态徽章（请将下面的 你的用户名/你的仓库名 替换为实际 GitHub 路径） -->
-![GitHub release (latest by date)](https://shields.io)
-![Platform](https://shields.io)
-![Built with Tauri](https://shields.io)
-![Local First](https://shields.io)
+`🏷️ 最新版本：v1.1.0` · `💻 平台：Windows` · `⚡ 架构：Tauri` · `🛡️ 存储：纯本地离线`
 
 [📥 下载最新安装包 (Releases)](../../releases) · [📝 查看详细更新日志](CHANGELOG.md) · [🐛 提交问题与建议](../../issues)
 
@@ -19,8 +15,10 @@
 ## 📸 界面预览
 
 <div align="center">
-  <img src="https://github.com" alt="追番养肥看板主界面预览" width="92%" />
+  <!-- 请将你的软件主界面截图上传到仓库根目录，并命名为 preview.png -->
+  <img src="./preview.png" alt="追番养肥看板主界面预览" width="92%" />
 </div>
+
 
 ---
 
