@@ -14,8 +14,10 @@
 
 ## 📸 界面预览
 
-![追番养肥看板主界面预览](preview.png)
-
+<div align="center">
+  <!-- 请将你的软件主界面截图上传到仓库根目录，并命名为 preview.png -->
+  <img src="./preview.png" alt="追番养肥看板主界面预览" width="92%" />
+</div>
 
 
 ---
