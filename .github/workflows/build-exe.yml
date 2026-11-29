@@ -2,52 +2,45 @@ name: Build AnimeShelf Pro EXE
 
 on:
   push:
-    branches: [ "**" ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: 1. 检出仓库代码
+      - name: 1. 检出代码
         uses: actions/checkout@v4
 
-      - name: 2. 生成高清透明圆角图标
+      - name: 2. 安装 Python 图像处理库并裁剪高清圆角图标
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: |
           pip install pillow
           python -c "
-          import os
-          from PIL import Image, ImageDraw
+          from PIL import Image, ImageDraw, ImageChops
 
-          os.makedirs('src-tauri/icons', exist_ok=True)
           img = Image.open('logo.png').convert('RGBA')
-
-          # 居中裁剪为正方形并缩放至 1024x1024
           w, h = img.size
           m = min(w, h)
           img = img.crop(((w - m)//2, (h - m)//2, (w + m)//2, (h + m)//2))
           img = img.resize((1024, 1024), Image.Resampling.LANCZOS)
 
-          # 8倍超采样平滑圆角遮罩（22% 圆角半径），彻底消除白边和锯齿
-          scale = 8
+          scale = 4
           big = 1024 * scale
           radius = int(big * 0.22)
           mask = Image.new('L', (big, big), 0)
-          ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=radius, fill=255)
+          ImageDraw.Draw(mask).rounded_rectangle((0, 0, big, big), radius=radius, fill=255)
           mask = mask.resize((1024, 1024), Image.Resampling.LANCZOS)
 
-          transparent_bg = Image.new('RGBA', (1024, 1024), (0, 0, 0, 0))
-          rounded = Image.composite(img, transparent_bg, mask)
-          rounded.save('logo-rounded.png', 'PNG')
-          rounded.save('src-tauri/icons/icon.png', 'PNG')
+          r, g, b, a = img.split()
+          img.putalpha(ImageChops.multiply(a, mask))
+          img.save('logo-rounded.png', 'PNG')
           "
 
-      - name: 3. 准备前端目录
+      - name: 3. 准备前端静态目录
         run: |
-          if exist dist rmdir /s /q dist
           mkdir dist
           copy index.html dist\index.html
 
@@ -57,20 +50,14 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: 5. 生成全套多分辨率 ICO 并编译单文件 EXE
+      - name: 5. 生成全套圆角图标并编译绿色单文件 EXE
         run: |
           cargo install tauri-cli --version "^2" --locked
           cargo tauri icon logo-rounded.png
-          python -c "
-          from PIL import Image
-          im = Image.open('logo-rounded.png').convert('RGBA')
-          im.save('src-tauri/icons/icon.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
-          "
           cargo tauri build --no-bundle
 
-      - name: 6. 重命名并上传绿色单文件 EXE
-        run: copy src-tauri\target\release\animeshelf-pro.exe 追番养肥看板Pro.exe
-      - uses: actions/upload-artifact@v4
+      - name: 6. 打包上传编译产物
+        uses: actions/upload-artifact@v4
         with:
-          name: 追番养肥看板Pro-Windows绿色单文件版
-          path: 追番养肥看板Pro.exe
+          name: 追番养肥看板Pro-绿色单文件版
+          path: src-tauri/target/release/animeshelf-pro.exe
