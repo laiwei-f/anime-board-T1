@@ -5829,6 +5829,28 @@
   const STORAGE_KEY = "anime_tracker_data_v9";
   const hasTauri = Boolean(window.__TAURI__ && window.__TAURI__.core);
   const invoke = hasTauri ? window.__TAURI__.core.invoke : null;
+  // 拦截所有外部网址点击与 window.open，统一交由系统默认浏览器打开
+  if (invoke) {
+    document.addEventListener("click", function (e) {
+      const link = e.target.closest("a[href]");
+      if (!link) return;
+      const href = link.getAttribute("href") || "";
+      if (/^https?:\/\//i.test(href)) {
+        e.preventDefault();
+        e.stopPropagation();
+        invoke("cmd_open_external_url", { url: href }).catch(console.error);
+      }
+    }, true);
+
+    const origOpen = window.open;
+    window.open = function (url, ...args) {
+      if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+        invoke("cmd_open_external_url", { url }).catch(console.error);
+        return null;
+      }
+      return origOpen ? origOpen.call(window, url, ...args) : null;
+    };
+  }
 
   // 1. 监听数据保存，实时同步写入自定义硬盘目录的 animeshelf_data.json
   const origSetItem = Storage.prototype.setItem;
