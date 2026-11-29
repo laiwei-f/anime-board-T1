@@ -5851,6 +5851,76 @@
       return origOpen ? origOpen.call(window, url, ...args) : null;
     };
   }
+  // 拦截所有本地文件/文件夹点击及右键小箭头菜单，直接交由 Tauri 原生打开（无需安装任何 .cmd 助手）
+  if (invoke) {
+    function normalizeWinLocalPath(raw) {
+      let u = String(raw || "").trim();
+      if (/^file:\/\//i.test(u)) {
+        u = decodeURI(u.replace(/^file:\/\/\/?/i, ""));
+        if (/^[a-zA-Z]:/.test(u)) u = u.replace(/\//g, "\\");
+        else if (!u.startsWith("/")) u = "\\\\" + u.replace(/\//g, "\\");
+      }
+      return u;
+    }
+
+    function getSavedOpenerCfg() {
+      try {
+        return JSON.parse(localStorage.getItem("anime_tracker_local_opener_cfg") || "{}");
+      } catch (e) {
+        return {};
+      }
+    }
+
+    document.addEventListener("click", function (e) {
+      // 1. 拦截直接点击本地文件标签（如 📖 本地EPUB / 💻 本地书库）
+      const localLink = e.target.closest("a.read-link.local[data-local-path]");
+      if (localLink) {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetPath = normalizeWinLocalPath(localLink.dataset.localPath);
+        const ext = (targetPath.split(".").pop() || "").toLowerCase();
+        const cfg = getSavedOpenerCfg();
+        const isNovel = ["epub", "mobi", "azw", "azw3", "txt", "pdf", "fb2", "djvu"].includes(ext);
+        const isComic = ["cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z"].includes(ext);
+
+        let action = "open", exe = "";
+        if (isNovel) {
+          if (cfg.novel === "custom" && cfg.novelExe) { action = "with"; exe = cfg.novelExe; }
+          else if (cfg.novel === "openas") { action = "openas"; }
+        } else if (isComic) {
+          if (cfg.comic === "archive" && cfg.archiveExe) { action = "with"; exe = cfg.archiveExe; }
+          else if (cfg.comic === "custom" && cfg.comicExe) { action = "with"; exe = cfg.comicExe; }
+          else if (cfg.comic === "openas") { action = "openas"; }
+        }
+
+        invoke("cmd_open_local_target", { path: targetPath, action, exe })
+          .catch(err => alert("打开本地文件失败：\n" + err));
+        return;
+      }
+
+      // 2. 拦截点击本地标签右侧小箭头 ▾ 弹出的菜单（默认程序 / 解压程序 / 打开方式 / 在文件夹中显示）
+      const menuBtn = e.target.closest("[data-lm-act]");
+      if (menuBtn) {
+        const menuEl = menuBtn.closest(".local-menu");
+        const act = menuBtn.dataset.lmAct;
+        if (menuEl && act && act !== "copy") {
+          e.preventDefault();
+          e.stopPropagation();
+          const targetPath = normalizeWinLocalPath(menuEl.dataset.url);
+          const cfg = getSavedOpenerCfg();
+          menuEl.remove();
+
+          let rustAct = act, exe = "";
+          if (act === "archive") {
+            rustAct = "with";
+            exe = cfg.archiveExe || "";
+          }
+          invoke("cmd_open_local_target", { path: targetPath, action: rustAct, exe })
+            .catch(err => alert("操作失败：\n" + err));
+        }
+      }
+    }, true);
+  }
 
   // 1. 监听数据保存，实时同步写入自定义硬盘目录的 animeshelf_data.json
   const origSetItem = Storage.prototype.setItem;
