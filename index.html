@@ -5829,6 +5829,7 @@
   const STORAGE_KEY = "anime_tracker_data_v9";
   const hasTauri = Boolean(window.__TAURI__ && window.__TAURI__.core);
   const invoke = hasTauri ? window.__TAURI__.core.invoke : null;
+  
   // 拦截所有外部网址及表格内的本地文件路径（如 D:\xxx\app.exe），统一交由 Tauri 打开
   if (invoke) {
     document.addEventListener("click", function (e) {
