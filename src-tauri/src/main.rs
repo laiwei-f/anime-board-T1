@@ -1,9 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Serialize, Deserialize, Debug)]
+struct StorePayload {
+    #[serde(rename = "animeList", default)]
+    anime_list: Vec<Value>,
+    #[serde(rename = "seriesSources", default)]
+    series_sources: Vec<Value>,
+    #[serde(rename = "savedAt", default)]
+    saved_at: i64,
+}
 
 fn exe_dir() -> PathBuf {
     std::env::current_exe()
@@ -30,8 +42,77 @@ fn resolve_storage_dir() -> PathBuf {
     default_dir
 }
 
-fn resolve_data_file() -> PathBuf {
-    resolve_storage_dir().join("animeshelf_data.json")
+fn resolve_db_file() -> PathBuf {
+    resolve_storage_dir().join("animeshelf.db")
+}
+
+fn open_db() -> Result<Connection, String> {
+    let conn = Connection::open(resolve_db_file()).map_err(|e| e.to_string())?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         CREATE TABLE IF NOT EXISTS anime_items (
+             id TEXT PRIMARY KEY,
+             sort_idx INTEGER NOT NULL,
+             title TEXT,
+             year TEXT,
+             status TEXT,
+             raw_json TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_anime_sort ON anime_items(sort_idx);
+         CREATE INDEX IF NOT EXISTS idx_anime_year ON anime_items(year);
+         CREATE INDEX IF NOT EXISTS idx_anime_status ON anime_items(status);
+         CREATE TABLE IF NOT EXISTS series_items (
+             id TEXT PRIMARY KEY,
+             sort_idx INTEGER NOT NULL,
+             raw_json TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS meta_kv (
+             k TEXT PRIMARY KEY,
+             v TEXT NOT NULL
+         );",
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+fn write_full_store_to_db(conn: &mut Connection, payload: &StorePayload) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM anime_items", []).map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM series_items", []).map_err(|e| e.to_string())?;
+
+    {
+        let mut stmt = tx
+            .prepare("INSERT INTO anime_items (id, sort_idx, title, year, status, raw_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+            .map_err(|e| e.to_string())?;
+        for (i, item) in payload.anime_list.iter().enumerate() {
+            let id = item.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_else(|| format!("a_{}", i));
+            let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let year = item.get("year").and_then(|v| v.as_str()).unwrap_or("");
+            let status = item.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let raw = serde_json::to_string(item).map_err(|e| e.to_string())?;
+            stmt.execute(params![id, i as i64, title, year, status, raw]).map_err(|e| e.to_string())?;
+        }
+    }
+
+    {
+        let mut stmt = tx
+            .prepare("INSERT INTO series_items (id, sort_idx, raw_json) VALUES (?1, ?2, ?3)")
+            .map_err(|e| e.to_string())?;
+        for (i, item) in payload.series_sources.iter().enumerate() {
+            let id = item.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_else(|| format!("s_{}", i));
+            let raw = serde_json::to_string(item).map_err(|e| e.to_string())?;
+            stmt.execute(params![id, i as i64, raw]).map_err(|e| e.to_string())?;
+        }
+    }
+
+    tx.execute(
+        "INSERT OR REPLACE INTO meta_kv (k, v) VALUES ('savedAt', ?1)",
+        params![payload.saved_at.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -40,15 +121,78 @@ fn cmd_get_storage_dir() -> String {
 }
 
 #[tauri::command]
-fn cmd_load_data() -> String {
-    fs::read_to_string(resolve_data_file()).unwrap_or_default()
-}
+fn cmd_load_data() -> Result<String, String> {
+    let mut conn = open_db()?;
 
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM anime_items", [], |r| r.get(0))
+        .unwrap_or(0);
+    let has_meta: i64 = conn
+        .query_row("SELECT COUNT(*) FROM meta_kv WHERE k = 'savedAt'", [], |r| r.get(0))
+        .unwrap_or(0);
+
+    let legacy_json = resolve_storage_dir().join("animeshelf_data.json");
+    if count == 0 && has_meta == 0 && legacy_json.exists() {
+        if let Ok(raw) = fs::read_to_string(&legacy_json) {
+            if let Ok(parsed) = serde_json::from_str::<StorePayload>(&raw) {
+                let _ = write_full_store_to_db(&mut conn, &parsed);
+            }
+        }
+    }
+
+    let mut anime_list = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT raw_json FROM anime_items ORDER BY sort_idx ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for r in rows.flatten() {
+            if let Ok(v) = serde_json::from_str::<Value>(&r) {
+                anime_list.push(v);
+            }
+        }
+    }
+
+    let mut series_sources = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT raw_json FROM series_items ORDER BY sort_idx ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for r in rows.flatten() {
+            if let Ok(v) = serde_json::from_str::<Value>(&r) {
+                series_sources.push(v);
+            }
+        }
+    }
+
+    let saved_at: i64 = conn
+        .query_row("SELECT v FROM meta_kv WHERE k = 'savedAt'", [], |r| {
+            let s: String = r.get(0)?;
+            Ok(s.parse::<i64>().unwrap_or(0))
+        })
+        .unwrap_or(0);
+
+    if anime_list.is_empty() && series_sources.is_empty() && saved_at == 0 {
+        return Ok(String::new());
+    }
+
+    let out = StorePayload {
+        anime_list,
+        series_sources,
+        saved_at,
+    };
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
 #[tauri::command]
 fn cmd_save_data(json: String) -> Result<(), String> {
-    let dir = resolve_storage_dir();
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::write(dir.join("animeshelf_data.json"), json).map_err(|e| e.to_string())
+    let mut conn = open_db()?;
+    let parsed: StorePayload = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    write_full_store_to_db(&mut conn, &parsed)
 }
 
 #[tauri::command]
@@ -64,32 +208,35 @@ fn cmd_open_storage_dir() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn cmd_wipe_all_disk_data() -> Result<(), String> {
-    let file = resolve_storage_dir().join("animeshelf_data.json");
-    if file.exists() {
-        fs::remove_file(&file).map_err(|e| e.to_string())?;
-    }
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let empty_json = format!(
-        r#"{{"animeList":[],"seriesSources":[],"savedAt":{}}}"#,
-        now_ms
-    );
-    fs::write(&file, empty_json).map_err(|e| e.to_string())?;
-    Ok(())
-}
+fn cmd_change_storage_dir(new_dir: String) -> Result<String, String> {
+    let target = PathBuf::from(new_dir.trim());
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
 
+    let old_db = resolve_db_file();
+    let new_db = target.join("animeshelf.db");
+    if old_db.exists() && old_db != new_db {
+        let _ = fs::copy(&old_db, &new_db);
+    }
+
+    fs::write(pointer_file(), target.to_string_lossy().as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
 
 #[tauri::command]
 fn cmd_wipe_all_disk_data() -> Result<(), String> {
-    let file = resolve_storage_dir().join("animeshelf_data.json");
-    if file.exists() {
-        fs::remove_file(&file).map_err(|e| e.to_string())?;
+    let mut conn = open_db()?;
+    let empty = StorePayload {
+        anime_list: vec![],
+        series_sources: vec![],
+        saved_at: 9999999999999,
+    };
+    write_full_store_to_db(&mut conn, &empty)?;
+    let _ = conn.execute_batch("VACUUM;");
+    let legacy_json = resolve_storage_dir().join("animeshelf_data.json");
+    if legacy_json.exists() {
+        let _ = fs::remove_file(legacy_json);
     }
-    let empty_json = r#"{"animeList":[],"seriesSources":[],"savedAt":9999999999999}"#;
-    fs::write(&file, empty_json).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -158,7 +305,6 @@ fn cmd_open_local_target(path: String, action: Option<String>, exe: Option<Strin
                         .to_ascii_lowercase();
 
                     if ext == "exe" || ext == "bat" || ext == "cmd" {
-                        // 使用 start /D 切换工作目录并启动，既能找到同级配置，也支持自动弹出 UAC 管理员授权
                         let work_dir = p.parent()
                             .map(|d| d.to_string_lossy().to_string())
                             .unwrap_or_else(|| ".".to_string());
