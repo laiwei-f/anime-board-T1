@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use tauri::Manager;
 
 fn exe_dir() -> PathBuf {
     std::env::current_exe()
@@ -107,15 +106,6 @@ fn cmd_open_external_url(url: String) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            // 启动时强制给主窗口和任务栏绑定高清圆角图标
-            if let Some(window) = app.get_webview_window("main") {
-                if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {
-                    let _ = window.set_icon(icon);
-                }
-            }
-            Ok(())
-        })
         .invoke_handler(tauri::generate_handler![
             cmd_get_storage_dir,
             cmd_load_data,
