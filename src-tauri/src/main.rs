@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn exe_dir() -> PathBuf {
@@ -80,7 +80,7 @@ fn cmd_change_storage_dir(new_dir: String) -> Result<String, String> {
 
 #[tauri::command]
 fn cmd_wipe_all_disk_data() -> Result<(), String> {
-    let file = resolve_data_file();
+    let file = resolve_storage_dir().join("animeshelf_data.json");
     if file.exists() {
         fs::remove_file(&file).map_err(|e| e.to_string())?;
     }
@@ -103,6 +103,65 @@ fn cmd_open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn cmd_open_local_target(path: String, action: Option<String>, exe: Option<String>) -> Result<(), String> {
+    let clean = path.trim().trim_matches('"');
+    if clean.is_empty() {
+        return Err("本地路径不能为空".to_string());
+    }
+    let p = Path::new(clean);
+    if !p.exists() {
+        return Err(format!("找不到本地文件或文件夹：{}", clean));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let act = action.unwrap_or_else(|| "open".to_string());
+        match act.as_str() {
+            "reveal" => {
+                // 在资源管理器中定位并选中文件
+                Command::new("explorer")
+                    .arg(format!("/select,{}", clean))
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            "openas" => {
+                // 弹出 Windows“打开方式”对话框
+                Command::new("rundll32.exe")
+                    .args(["shell32.dll,OpenAs_RunDLL", clean])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            "with" => {
+                // 使用指定程序打开（如 Calibre / 7-Zip / Honeyview）
+                let custom_exe = exe.unwrap_or_default().trim().trim_matches('"').to_string();
+                if custom_exe.is_empty() || !Path::new(&custom_exe).exists() {
+                    return Err(format!("指定的打开程序不存在：{}", custom_exe));
+                }
+                Command::new(&custom_exe)
+                    .arg(clean)
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            _ => {
+                // 默认方式：文件夹用 explorer 打开，文件调用系统默认关联程序打开
+                if p.is_dir() {
+                    Command::new("explorer")
+                        .arg(clean)
+                        .spawn()
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    Command::new("cmd")
+                        .args(["/C", "start", "", clean])
+                        .spawn()
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -113,7 +172,8 @@ fn main() {
             cmd_open_storage_dir,
             cmd_change_storage_dir,
             cmd_wipe_all_disk_data,
-            cmd_open_external_url
+            cmd_open_external_url,
+            cmd_open_local_target
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
