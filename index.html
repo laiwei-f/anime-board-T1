@@ -5829,16 +5829,27 @@
   const STORAGE_KEY = "anime_tracker_data_v9";
   const hasTauri = Boolean(window.__TAURI__ && window.__TAURI__.core);
   const invoke = hasTauri ? window.__TAURI__.core.invoke : null;
-  // 拦截所有外部网址点击与 window.open，统一交由系统默认浏览器打开
+  // 拦截所有外部网址及表格内的本地文件路径（如 D:\xxx\app.exe），统一交由 Tauri 打开
   if (invoke) {
     document.addEventListener("click", function (e) {
       const link = e.target.closest("a[href]");
-      if (!link) return;
-      const href = link.getAttribute("href") || "";
+      if (!link || link.classList.contains("local")) return;
+      const href = (link.getAttribute("href") || "").trim();
       if (/^https?:\/\//i.test(href)) {
         e.preventDefault();
         e.stopPropagation();
         invoke("cmd_open_external_url", { url: href }).catch(console.error);
+      } else if (/^(?:file:\/\/|[a-zA-Z]:[\\\/]|\\\\)/i.test(href)) {
+        e.preventDefault();
+        e.stopPropagation();
+        let cleanPath = href;
+        if (/^file:\/\//i.test(cleanPath)) {
+          cleanPath = decodeURI(cleanPath.replace(/^file:\/\/\/?/i, ""));
+          if (/^[a-zA-Z]:/.test(cleanPath)) cleanPath = cleanPath.replace(/\//g, "\\");
+          else if (!cleanPath.startsWith("/")) cleanPath = "\\\\" + cleanPath.replace(/\//g, "\\");
+        }
+        invoke("cmd_open_local_target", { path: cleanPath, action: "open", exe: "" })
+          .catch(err => alert("启动本地程序或文件失败：\n" + err));
       }
     }, true);
 
@@ -5851,6 +5862,7 @@
       return origOpen ? origOpen.call(window, url, ...args) : null;
     };
   }
+
   // 拦截所有本地文件/文件夹点击及右键小箭头菜单，直接交由 Tauri 原生打开（无需安装任何 .cmd 助手）
   if (invoke) {
     function normalizeWinLocalPath(raw) {
