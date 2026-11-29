@@ -119,42 +119,55 @@ fn cmd_open_local_target(path: String, action: Option<String>, exe: Option<Strin
         let act = action.unwrap_or_else(|| "open".to_string());
         match act.as_str() {
             "reveal" => {
-                // 在资源管理器中定位并选中文件
                 Command::new("explorer")
                     .arg(format!("/select,{}", clean))
                     .spawn()
                     .map_err(|e| e.to_string())?;
             }
             "openas" => {
-                // 弹出 Windows“打开方式”对话框
                 Command::new("rundll32.exe")
                     .args(["shell32.dll,OpenAs_RunDLL", clean])
                     .spawn()
                     .map_err(|e| e.to_string())?;
             }
             "with" => {
-                // 使用指定程序打开（如 Calibre / 7-Zip / Honeyview）
                 let custom_exe = exe.unwrap_or_default().trim().trim_matches('"').to_string();
                 if custom_exe.is_empty() || !Path::new(&custom_exe).exists() {
                     return Err(format!("指定的打开程序不存在：{}", custom_exe));
                 }
-                Command::new(&custom_exe)
-                    .arg(clean)
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
+                let mut cmd = Command::new(&custom_exe);
+                if let Some(parent) = Path::new(&custom_exe).parent() {
+                    cmd.current_dir(parent);
+                }
+                cmd.arg(clean).spawn().map_err(|e| e.to_string())?;
             }
             _ => {
-                // 默认方式：文件夹用 explorer 打开，文件调用系统默认关联程序打开
                 if p.is_dir() {
                     Command::new("explorer")
                         .arg(clean)
                         .spawn()
                         .map_err(|e| e.to_string())?;
                 } else {
-                    Command::new("cmd")
-                        .args(["/C", "start", "", clean])
-                        .spawn()
-                        .map_err(|e| e.to_string())?;
+                    let ext = p.extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+
+                    if ext == "exe" || ext == "bat" || ext == "cmd" {
+                        // 使用 start /D 切换工作目录并启动，既能找到同级配置，也支持自动弹出 UAC 管理员授权
+                        let work_dir = p.parent()
+                            .map(|d| d.to_string_lossy().to_string())
+                            .unwrap_or_else(|| ".".to_string());
+                        Command::new("cmd")
+                            .args(["/C", "start", "", "/D", &work_dir, clean])
+                            .spawn()
+                            .map_err(|e| e.to_string())?;
+                    } else {
+                        Command::new("cmd")
+                            .args(["/C", "start", "", clean])
+                            .spawn()
+                            .map_err(|e| e.to_string())?;
+                    }
                 }
             }
         }
