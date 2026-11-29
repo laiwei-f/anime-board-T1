@@ -64,6 +64,22 @@ fn cmd_open_storage_dir() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn cmd_change_storage_dir(new_dir: String) -> Result<String, String> {
+    let target = PathBuf::from(new_dir.trim());
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+
+    let old_file = resolve_data_file();
+    let new_file = target.join("animeshelf_data.json");
+    if old_file.exists() && old_file != new_file {
+        let _ = fs::copy(&old_file, &new_file);
+    }
+
+    fs::write(pointer_file(), target.to_string_lossy().as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn cmd_wipe_all_disk_data() -> Result<(), String> {
     let file = resolve_storage_dir().join("animeshelf_data.json");
     if file.exists() {
@@ -77,18 +93,6 @@ fn cmd_wipe_all_disk_data() -> Result<(), String> {
         r#"{{"animeList":[],"seriesSources":[],"savedAt":{}}}"#,
         now_ms
     );
-    fs::write(&file, empty_json).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-
-#[tauri::command]
-fn cmd_wipe_all_disk_data() -> Result<(), String> {
-    let file = resolve_storage_dir().join("animeshelf_data.json");
-    if file.exists() {
-        fs::remove_file(&file).map_err(|e| e.to_string())?;
-    }
-    let empty_json = r#"{"animeList":[],"seriesSources":[],"savedAt":9999999999999}"#;
     fs::write(&file, empty_json).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -158,7 +162,6 @@ fn cmd_open_local_target(path: String, action: Option<String>, exe: Option<Strin
                         .to_ascii_lowercase();
 
                     if ext == "exe" || ext == "bat" || ext == "cmd" {
-                        // 使用 start /D 切换工作目录并启动，既能找到同级配置，也支持自动弹出 UAC 管理员授权
                         let work_dir = p.parent()
                             .map(|d| d.to_string_lossy().to_string())
                             .unwrap_or_else(|| ".".to_string());
