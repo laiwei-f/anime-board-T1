@@ -15,6 +15,7 @@
 ## 📸 界面预览
 
 <img width="3840" height="2018" alt="preview" src="https://github.com/user-attachments/assets/e1c73f82-ce4e-4c86-94b6-44908be81042" />
+<img width="3840" height="2018" alt="image" src="https://github.com/user-attachments/assets/6f8c171b-7953-498c-a5e4-ea2522b9711b" />
 
 
 
